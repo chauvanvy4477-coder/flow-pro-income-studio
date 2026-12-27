@@ -88,10 +88,23 @@ def load_credentials(token_path: Path):
     return creds
 
 
+import datetime as dt
+
+
 def cmd_upload(args: argparse.Namespace) -> int:
     _, _, _, build, MediaFileUpload = _require_google_libs()
     meta_path = Path(args.meta)
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    manifest_path = Path(args.manifest) if args.manifest else None
+    manifest = {"adobe_stock": {}, "pond5": {}, "youtube": {}}
+    clip_key = meta_path.parent.name
+    if manifest_path and manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if clip_key in manifest.get("youtube", {}):
+            existing_id = manifest["youtube"][clip_key].get("video_id", "")
+            print(f"[Skip] YouTube video already uploaded for '{clip_key}' (https://www.youtube.com/watch?v={existing_id})")
+            return 0
 
     video_file = Path(meta["videoFile"])
     if not video_file.exists():
@@ -148,6 +161,15 @@ def cmd_upload(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"[Warn] Thumbnail upload skipped (channel may need phone verification): {exc}")
 
+    if manifest_path:
+        manifest.setdefault("youtube", {})[clip_key] = {
+            "video_id": video_id,
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "uploaded_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
     return 0
 
 
@@ -163,6 +185,7 @@ def main() -> int:
     su = sub.add_parser("upload", help="Upload video & thumbnail using official YouTube Data API v3")
     su.add_argument("--meta", required=True, help="Path to metadata.json from youtube_factory.py")
     su.add_argument("--token", default="youtube_token.json")
+    su.add_argument("--manifest", default="state/published_manifest.json", help="Deduplication manifest JSON")
     su.add_argument("--privacy", choices=["private", "unlisted", "public"], default="private")
     su.add_argument("--publish-at", default=None, help="ISO-8601 UTC scheduled publish time, e.g. 2026-12-28T14:00:00Z")
     su.set_defaults(func=cmd_upload)

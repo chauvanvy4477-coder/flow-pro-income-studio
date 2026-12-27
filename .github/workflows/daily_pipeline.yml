@@ -18,6 +18,9 @@ on:
         required: false
         default: "60"
 
+permissions:
+  contents: write
+
 jobs:
   daily-production:
     runs-on: ubuntu-latest
@@ -54,7 +57,7 @@ jobs:
           {
             echo "# Flow Pro Daily Production — Day $DAY"
             echo ""
-            echo "Copy the 2 prompts below into [flow.google.com](https://flow.google.com) (set **Output count = 1**, **Omni Flash 1.2 8s**, **Upscale 1080p FREE**), then drop the MP4 files into Google Drive folder **Flow-Pro-Studio / 01-Inbox-Clips**:"
+            echo "Copy the prompts below into [flow.google.com](https://flow.google.com) (set **Output count = 1**, **Omni Flash 1.2 8s**, **Upscale 1080p FREE**), then upload MP4 files directly into \`inbox/\`:"
             echo ""
             echo '```text'
             python3 studio.py plan --day "$DAY"
@@ -78,26 +81,58 @@ jobs:
           python3 studio.py inspect --inbox inbox
           python3 studio.py process --inbox inbox --out output
 
-      - name: Build YouTube Pomodoro video for any new ambient clips
+      - name: Auto-upload new 1080p clips to Adobe Stock (SFTP) & Pond5 (FTP)
+        env:
+          ADOBE_SFTP_USER: ${{ secrets.ADOBE_SFTP_USER }}
+          ADOBE_SFTP_PASS: ${{ secrets.ADOBE_SFTP_PASS }}
+          POND5_FTP_USER: ${{ secrets.POND5_FTP_USER }}
+          POND5_FTP_PASS: ${{ secrets.POND5_FTP_PASS }}
+        run: |
+          python3 stock_sftp_upload.py --stock-dir output/stock_ready --manifest state/published_manifest.json --agency all
+
+      - name: Build YouTube Pomodoro videos for any unuploaded ambient clips
         env:
           YT_MINUTES: ${{ github.event.inputs.youtube_minutes || '60' }}
         run: |
-          shopt -s nullglob
-          for clip in output/stock_ready/a*.mp4; do
-            name=$(basename "$clip" .mp4)
-            out_dir="output/youtube/$name"
-            if [ ! -f "$out_dir/metadata.json" ]; then
-              python3 youtube_factory.py build \
-                --inputs "$clip" \
-                --out-dir "$out_dir" \
-                --soundscape rain \
-                --title "1 Hour Deep Focus Pomodoro Ambience | $name" \
-                --minutes "$YT_MINUTES" \
-                --pomodoro
-            fi
-          done
+          python3 - <<'PYEOF'
+          import json, os, subprocess
+          from pathlib import Path
 
-      - name: Upload ready YouTube videos via official API (if YOUTUBE_TOKEN_JSON is set)
+          catalog = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
+          by_stem = {Path(i["filename"]).stem: i for i in catalog["items"]}
+          manifest = json.loads(Path("state/published_manifest.json").read_text(encoding="utf-8"))
+          yt_done = manifest.get("youtube", {})
+          minutes = os.environ.get("YT_MINUTES", "60")
+
+          sound_map = {
+              "a01": "fireplace", "a02": "rain", "a03": "rain", "a04": "focus",
+              "a05": "rain", "a06": "focus", "a07": "rain", "a08": "ocean",
+              "a09": "focus", "a10": "rain",
+          }
+
+          stock_dir = Path("output/stock_ready")
+          for clip in sorted(stock_dir.glob("a*.mp4")):
+              stem = clip.stem
+              if stem in yt_done:
+                  print(f"[Skip] Already published to YouTube: {stem}")
+                  continue
+              item = by_stem.get(stem, {})
+              prefix = stem[:3].lower()
+              sound = sound_map.get(prefix, "rain")
+              title = item.get("youtube_theme") or f"1 Hour Deep Focus Pomodoro Ambience | {stem}"
+              out_dir = Path("output/youtube") / stem
+              subprocess.run([
+                  "python3", "youtube_factory.py", "build",
+                  "--inputs", str(clip),
+                  "--out-dir", str(out_dir),
+                  "--soundscape", sound,
+                  "--title", title,
+                  "--minutes", str(minutes),
+                  "--pomodoro",
+              ], check=True)
+          PYEOF
+
+      - name: Auto-upload new YouTube videos via official Data API v3 (if YOUTUBE_TOKEN_JSON is set)
         env:
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
         run: |
@@ -107,18 +142,36 @@ jobs:
           fi
           shopt -s nullglob
           for meta in output/youtube/*/metadata.json; do
-            python3 youtube_upload.py upload --meta "$meta" --privacy private
+            python3 youtube_upload.py upload \
+              --meta "$meta" \
+              --manifest state/published_manifest.json \
+              --privacy private
           done
 
-      - name: Push processed files back to Google Drive (if GDRIVE_TOKEN_JSON is set)
+      - name: Commit updated published_manifest.json (dedup tracker)
+        run: |
+          if [ -n "$(git status --porcelain state/published_manifest.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state/published_manifest.json
+            git commit -m "Update published_manifest.json [skip ci]"
+            git push
+          fi
+
+      - name: Push lightweight outputs to Google Drive (if GDRIVE_TOKEN_JSON is set)
         env:
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
         run: |
           python3 drive_sync_api.py push --output output
 
-      - name: Upload daily deliverables artifact (CSVs, Gumroad Packs, Thumbnails)
+      - name: Upload Stock CSVs, Gumroad Packs & Thumbnails as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: flow-pro-daily-day-${{ env.TODAY_DAY }}
-          path: output/
+          path: |
+            output/stock_csv/
+            output/stock_ready/*.csv
+            output/gumroad_packs/
+            output/youtube/*/thumbnail.jpg
+            output/youtube/*/metadata.json
           retention-days: 14

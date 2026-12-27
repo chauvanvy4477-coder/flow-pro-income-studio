@@ -1,31 +1,27 @@
 # Flow Pro Passive Income Studio
 
-Hệ thống tự động hóa quy trình sản xuất & phân phối **thu nhập thụ động đa kênh (1 clip → 3 nguồn tiền)** tối ưu riêng cho tài khoản **Google AI Pro** (~2.500 credit/tháng = 50 credit/ngày + 1.000 credit/tháng + đặc quyền **Upscale 1080p miễn phí**).
+Hệ thống tự động hóa 100% khâu hậu kỳ & **tự động đẩy sản phẩm lên sàn (Adobe Stock SFTP, Pond5 FTP, YouTube Data API v3)** tối ưu riêng cho tài khoản **Google AI Pro**.
 
-## Lịch chạy tự động hàng ngày (GitHub Actions)
+## Cơ chế tự động hoàn toàn (GitHub Actions)
 
-Workflow [.github/workflows/daily_pipeline.yml](.github/workflows/daily_pipeline.yml) được lập lịch chạy tự động mỗi ngày lúc **00:15 giờ Việt Nam (`15 17 * * *` UTC)** và có thể bấm chạy thủ công bất kỳ lúc nào trong tab **Actions**:
+Workflow [.github/workflows/daily_pipeline.yml](.github/workflows/daily_pipeline.yml) tự chạy trong **2 trường hợp**:
+- **Ngay lập tức** khi bạn kéo thả clip 1080p mới vào thư mục `inbox/` trên GitHub.
+- **Định kỳ mỗi ngày lúc 00:15 giờ Việt Nam (`15 17 * * *` UTC)**.
 
-1. Kiểm định `catalog.json` và xuất mới bộ CSV chuẩn Adobe Stock & Pond5.
-2. Hiển thị sẵn **2 Prompt chuẩn điện ảnh của ngày hôm nay** ngay trong mục **Summary** của lần chạy.
-3. *(Nếu đã gắn Secret `GDRIVE_TOKEN_JSON`)* Tự kéo clip 1080p mới từ thư mục Google Drive `Flow-Pro-Studio / 01-Inbox-Clips`.
-4. *(Nếu đã gắn Secret `GEMINI_API_KEY`)* Tự động gọi Google GenAI / Veo API bằng hạn mức Gemini API đi kèm gói Google AI Pro để tạo clip tự động.
-5. Tự chạy QC 1080p, chuẩn hóa H.264, tạo vòng lặp mượt (`seamless loop`), đóng gói sản phẩm **Gumroad/Etsy ZIP + ảnh bìa preview + bài bán hàng tiếng Anh**, và dựng **video YouTube Pomodoro 1 giờ kèm âm thanh không bản quyền + Thumbnail 1280×720**.
-6. *(Nếu đã gắn Secret `YOUTUBE_TOKEN_JSON`)* Tự động đăng video lên kênh YouTube của bạn bằng **YouTube Data API v3 chính thức** (kèm cờ `containsSyntheticMedia: true`).
+Mỗi lần chạy, hệ thống tự động:
+1. Kiểm định 1080p, tự sửa lỗi tên file `.mp4.mp4`, xuất CSV chuẩn Adobe Stock & Pond5, đóng gói bộ sản phẩm Gumroad/Etsy (`.zip` + ảnh preview + `SALES_COPY.md`).
+2. **Tự động đẩy MP4 mới sang Adobe Stock** qua SFTP chính thức (`sftp.contributor.adobestock.com:22`) — bỏ qua file đã đẩy nhờ `state/published_manifest.json`.
+3. **Tự động đẩy MP4 mới sang Pond5** qua FTP/FTPS chính thức (`ftp.pond5.com:21`).
+4. **Tự dựng Video YouTube Pomodoro 1 giờ** (âm thanh mưa / lò sưởi / sóng biển / focus 100% không bản quyền + chuông 25/5 + Thumbnail 1280×720) và **tự đăng thẳng lên YouTube** kèm cờ `containsSyntheticMedia: true`.
 
-## Cách kích hoạt chế độ tự động hoàn toàn (3 Secrets tùy chọn)
+## Bảng Secret cần gắn 1 lần duy nhất
 
-Vào **Settings → Secrets and variables → Actions → New repository secret** và thêm các khóa bạn muốn bật:
+Vào **Settings → Secrets and variables → Actions → New repository secret**:
 
-| Secret | Tác dụng | Cách lấy |
+| Secret | Sàn tự động đẩy lên | Cách lấy (1 lần duy nhất) |
 | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | Tự động tạo video bằng hạn mức Gemini API đi kèm gói Google AI Pro | Vào [aistudio.google.com](https://aistudio.google.com) → Claim monthly Google AI Pro credits → Create API key |
-| `YOUTUBE_TOKEN_JSON` | Tự động đăng video + thumbnail lên kênh YouTube qua YouTube Data API v3 | Chạy 1 lần trên máy: `python3 youtube_upload.py auth --secrets client_secrets.json --token youtube_token.json` rồi dán nội dung file `youtube_token.json` |
-| `GDRIVE_TOKEN_JSON` | Tự kéo clip từ `01-Inbox-Clips` và đẩy thành phẩm lên `02-Ready-Stock-And-Packs` / `03-Ready-YouTube` | Dán nội dung OAuth2 token JSON có quyền Google Drive API v3 |
-
-## Quy trình 5 phút/ngày với tín dụng Web Google Flow (50 credit/ngày)
-
-Do giao diện web `flow.google.com` không có API công khai:
-1. Mở tab **Actions** (hoặc `PROMPTS_15_DAYS.txt` trong Google Drive `Flow-Pro-Studio`) lấy 2 prompt của ngày hôm nay.
-2. Vào `flow.google.com` → chỉnh **`Output count = 1`**, chọn **Omni Flash 1.2 (8s)** → bấm **Upscale 1080p (Miễn phí)** → tải về đúng tên file (VD: `a01_cozy_cabin_fireplace.mp4`) thả vào Drive **`Flow-Pro-Studio / 01-Inbox-Clips`**.
-3. Đến **00:15 hàng ngày** (hoặc bấm **Run workflow** ngay lập tức), GitHub Actions tự động xử lý toàn bộ phần hậu kỳ, CSV Stock, gói Gumroad và đăng YouTube.
+| `ADOBE_SFTP_USER` & `ADOBE_SFTP_PASS` | **Adobe Stock SFTP** | Vào [Adobe Stock Contributor](https://contributor.stock.adobe.com) → **Upload** → bấm **Learn more** cạnh dòng SFTP → bấm **Generate password** (User là mã số Contributor ID, Pass là mật khẩu vừa tạo) |
+| `POND5_FTP_USER` & `POND5_FTP_PASS` | **Pond5 FTP/FTPS** | Vào [Pond5](https://www.pond5.com) → **Account → FTP** → lấy Username & đặt mật khẩu FTP |
+| `YOUTUBE_TOKEN_JSON` | **YouTube Data API v3** | Chạy 1 lần trên máy: `python3 youtube_upload.py auth --secrets client_secrets.json --token youtube_token.json` rồi dán toàn bộ nội dung file `youtube_token.json` |
+| `GEMINI_API_KEY` | **Tự tạo clip qua Google GenAI API** | Nhận credit Pro tại [aistudio.google.com](https://aistudio.google.com/apikey) |
+| `GDRIVE_TOKEN_JSON` *(tùy chọn)* | **Google Drive Sync** | OAuth2 token JSON có quyền Drive API v3 |
