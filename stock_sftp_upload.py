@@ -79,7 +79,15 @@ def upload_adobe_sftp(clips: list[Path], manifest: dict[str, Any], dry_run: bool
     transport = paramiko.Transport((host, port))
     uploaded = 0
     try:
-        transport.connect(username=user, password=password)
+        transport.start_client()
+        try:
+            transport.auth_password(username=user, password=password)
+        except paramiko.AuthenticationException:
+            # Fallback: some SFTP gateways require keyboard-interactive auth
+            def _kb_handler(title, instructions, prompt_list):
+                return [password for _ in prompt_list]
+            transport.auth_interactive(user, _kb_handler)
+
         sftp = paramiko.SFTPClient.from_transport(transport)
         try:
             remote_existing = set(sftp.listdir("."))
@@ -135,7 +143,8 @@ def upload_pond5_ftp(clips: list[Path], manifest: dict[str, Any], dry_run: bool)
             ftps.set_pasv(True)
             ftp = ftps
             print("[Pond5 FTP] Connected using FTPS (TLS).")
-        except Exception:
+        except Exception as tls_exc:
+            print(f"[Pond5 FTP] FTPS unavailable ({tls_exc}), trying passive FTP...")
             plain = ftplib.FTP()
             plain.connect(host, port, timeout=60)
             plain.login(user, password)
@@ -176,6 +185,7 @@ def main() -> int:
     p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     p.add_argument("--agency", choices=["all", "adobe", "pond5"], default="all")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--strict", action="store_true", help="Exit non-zero if any agency fails")
     args = p.parse_args()
 
     clips = list_ready_clips(Path(args.stock_dir))
@@ -187,14 +197,30 @@ def main() -> int:
     manifest = load_manifest(manifest_path)
 
     total = 0
+    errors: list[str] = []
+
     if args.agency in ("all", "adobe"):
-        total += upload_adobe_sftp(clips, manifest, args.dry_run)
+        try:
+            total += upload_adobe_sftp(clips, manifest, args.dry_run)
+        except Exception as exc:
+            msg = f"Adobe Stock SFTP failed: {exc}"
+            print(f"[ERROR] {msg}", file=sys.stderr)
+            errors.append(msg)
+
     if args.agency in ("all", "pond5"):
-        total += upload_pond5_ftp(clips, manifest, args.dry_run)
+        try:
+            total += upload_pond5_ftp(clips, manifest, args.dry_run)
+        except Exception as exc:
+            msg = f"Pond5 FTP failed: {exc}"
+            print(f"[ERROR] {msg}", file=sys.stderr)
+            errors.append(msg)
 
     if total > 0 and not args.dry_run:
         save_manifest(manifest_path, manifest)
         print(f"[OK] Updated manifest {manifest_path} ({total} new upload(s) recorded).")
+
+    if errors and args.strict:
+        return 1
     return 0
 
 
