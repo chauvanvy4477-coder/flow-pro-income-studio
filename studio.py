@@ -258,6 +258,15 @@ def evaluate_qc(info: dict[str, Any], catalog_item: dict[str, Any] | None) -> tu
     return ("FAIL" if severe else "WARN"), issues
 
 
+def normalize_filename(name: str) -> str:
+    """Normalize accidental Windows double extensions like foo.mp4.mp4 -> foo.mp4."""
+    lower = name.lower()
+    for ext in (".mp4.mp4", ".mov.mov", ".mov.mp4", ".mp4.mov"):
+        if lower.endswith(ext):
+            return name[: -len(ext)] + ".mp4"
+    return name
+
+
 def cmd_inspect(args: argparse.Namespace) -> int:
     catalog = load_catalog()
     by_name = {i["filename"]: i for i in catalog["items"]}
@@ -278,11 +287,12 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     pass_count = 0
     for vp in videos:
         info = probe_video(vp)
-        status, issues = evaluate_qc(info, by_name.get(vp.name))
+        norm_name = normalize_filename(vp.name)
+        status, issues = evaluate_qc(info, by_name.get(norm_name))
         if status == "PASS":
             pass_count += 1
         print(
-            f"[{status:4s}] {info['filename']:30s} | {info['width']}x{info['height']} "
+            f"[{status:4s}] {norm_name:30s} | {info['width']}x{info['height']} "
             f"| {info['duration']:5.2f}s | {info['fps']:5.2f}fps | {info['codec']} | {info['size_mb']} MB"
         )
         for iss in issues:
@@ -449,16 +459,17 @@ def cmd_process(args: argparse.Namespace) -> int:
 
     for vp in videos:
         info = probe_video(vp)
-        item = by_name.get(vp.name)
+        norm_name = normalize_filename(vp.name)
+        item = by_name.get(norm_name)
         status, issues = evaluate_qc(info, item)
-        print(f"Processing {vp.name} ({info['width']}x{info['height']}, {info['duration']}s) -> QC: {status}")
+        print(f"Processing {norm_name} ({info['width']}x{info['height']}, {info['duration']}s) -> QC: {status}")
         for iss in issues:
             print(f"  [Note] {iss}")
         if status == "FAIL" and not args.include_failed:
             print("  [Skipped] Clip failed QC (pass --include-failed to force include).")
             continue
 
-        out_mp4 = stock_dir / (vp.stem + ".mp4")
+        out_mp4 = stock_dir / (Path(norm_name).stem + ".mp4")
         ff_cmd = [
             "ffmpeg", "-y", "-i", str(vp),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
