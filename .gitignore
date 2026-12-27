@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.env
+client_secrets.json
+youtube_token.json
+gdrive_token.json
+credit_state.json
+inbox/*.mp4
+inbox/*.mov
+inbox/*.m4v
+output/
+!output/.gitkeep
+!inbox/.gitkeep

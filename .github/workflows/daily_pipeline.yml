@@ -1,0 +1,121 @@
+name: Daily Flow Pro Passive Income Pipeline
+
+on:
+  schedule:
+    # Runs automatically every day at 08:00 AM Vietnam time (01:00 UTC)
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      catalog_day:
+        description: "Catalog day (1-15, leave blank for automatic daily rotation)"
+        required: false
+        default: ""
+      youtube_minutes:
+        description: "YouTube Pomodoro video length in minutes"
+        required: false
+        default: "60"
+
+jobs:
+  daily-production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg & Python dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet -r requirements.txt
+
+      - name: Validate catalog & export Adobe Stock + Pond5 CSVs
+        run: |
+          mkdir -p inbox output
+          python3 studio.py export-csv --out output/stock_csv
+
+      - name: Generate today's copy-paste Flow prompts into Run Summary
+        env:
+          INPUT_DAY: ${{ github.event.inputs.catalog_day }}
+        run: |
+          if [ -n "$INPUT_DAY" ]; then
+            DAY="$INPUT_DAY"
+          else
+            DAY=$(( ($(date +%-d) - 1) % 15 + 1 ))
+          fi
+          echo "TODAY_DAY=$DAY" >> "$GITHUB_ENV"
+          {
+            echo "# Flow Pro Daily Production — Day $DAY"
+            echo ""
+            echo "Copy the 2 prompts below into [flow.google.com](https://flow.google.com) (set **Output count = 1**, **Omni Flash 1.2 8s**, **Upscale 1080p FREE**), then drop the MP4 files into Google Drive folder **Flow-Pro-Studio / 01-Inbox-Clips**:"
+            echo ""
+            echo '```text'
+            python3 studio.py plan --day "$DAY"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pull new Flow clips from Google Drive (if GDRIVE_TOKEN_JSON is set)
+        env:
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+        run: |
+          python3 drive_sync_api.py pull --inbox inbox
+
+      - name: Auto-generate clip via official Gemini API (if GEMINI_API_KEY is set)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 gemini_auto_gen.py --day "$TODAY_DAY" --out-dir inbox --max-clips 1
+
+      - name: Run QC, H.264 normalization, seamless loops & Gumroad packaging
+        run: |
+          python3 studio.py inspect --inbox inbox
+          python3 studio.py process --inbox inbox --out output
+
+      - name: Build YouTube Pomodoro video for any new ambient clips
+        env:
+          YT_MINUTES: ${{ github.event.inputs.youtube_minutes || '60' }}
+        run: |
+          shopt -s nullglob
+          for clip in output/stock_ready/a*.mp4; do
+            name=$(basename "$clip" .mp4)
+            out_dir="output/youtube/$name"
+            if [ ! -f "$out_dir/metadata.json" ]; then
+              python3 youtube_factory.py build \
+                --inputs "$clip" \
+                --out-dir "$out_dir" \
+                --soundscape rain \
+                --title "1 Hour Deep Focus Pomodoro Ambience | $name" \
+                --minutes "$YT_MINUTES" \
+                --pomodoro
+            fi
+          done
+
+      - name: Upload ready YouTube videos via official API (if YOUTUBE_TOKEN_JSON is set)
+        env:
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_TOKEN_JSON" ]; then
+            echo "[Skip] YOUTUBE_TOKEN_JSON secret not configured yet."
+            exit 0
+          fi
+          shopt -s nullglob
+          for meta in output/youtube/*/metadata.json; do
+            python3 youtube_upload.py upload --meta "$meta" --privacy private
+          done
+
+      - name: Push processed files back to Google Drive (if GDRIVE_TOKEN_JSON is set)
+        env:
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+        run: |
+          python3 drive_sync_api.py push --output output
+
+      - name: Upload daily deliverables artifact (CSVs, Gumroad Packs, Thumbnails)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-pro-daily-day-${{ env.TODAY_DAY }}
+          path: output/
+          retention-days: 14
