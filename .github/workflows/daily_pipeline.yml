@@ -1,6 +1,9 @@
 name: Daily Flow Pro Passive Income Pipeline
 
 on:
+  push:
+    paths:
+      - "inbox/**"
   schedule:
     # Runs automatically every day at 00:15 AM Vietnam time (17:15 UTC)
     - cron: "15 17 * * *"
