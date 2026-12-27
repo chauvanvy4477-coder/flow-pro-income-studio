@@ -118,55 +118,55 @@ def generate_ambient_audio(out_m4a: Path, duration_sec: int, soundscape: str, po
             f"afade=t=in:st=0:d=2.0,afade=t=out:st={bed_sec-2.0:.2f}:d=2.0[out]"
         )
 
+    # Encode 30-second stereo AAC bed once (~0.3s)
+    bed_m4a = out_m4a.with_suffix(".bed.m4a")
     run_cmd([
         "ffmpeg", "-y", "-filter_complex", filt, "-map", "[out]",
-        "-ar", "44100", "-ac", "2", str(bed_wav),
+        "-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "192k", str(bed_m4a),
     ])
 
-    # Loop bed to target duration, add smooth fade-in/out and gentle Pomodoro bell chimes if enabled
-    loops = max(1, math.ceil(duration_sec / max(bed_sec - 1.5, 1.0)))
+    # Assemble target duration in ~1 second using FFmpeg concat demuxer (-c copy)
+    concat_txt = out_m4a.with_suffix(".concat.txt")
+    chime_seg_m4a = out_m4a.with_suffix(".chime_seg.m4a")
+    seg_dur = bed_sec
+    total_segs = max(1, math.ceil(duration_sec / seg_dur))
+
     if pomodoro and duration_sec >= 1800:
-        # Add soft bell chimes at 25m, 30m, 55m, 60m... (every 25m focus end & 30m break end)
-        chime_times = []
-        t = 1500  # 25 min
-        while t < duration_sec - 5:
-            chime_times.append(t)
-            if t + 300 < duration_sec - 5:
-                chime_times.append(t + 300)
+        # Build one 30s segment that mixes a gentle 528Hz bell chime at the start (t=0s)
+        run_cmd([
+            "ffmpeg", "-y", "-i", str(bed_m4a),
+            "-filter_complex",
+            "sine=f=528:d=2.2:sample_rate=44100,volume=0.22,afade=t=in:st=0:d=0.03,afade=t=out:st=0.2:d=2.0,pan=stereo|c0=c0|c1=c0[c];"
+            "[0:a][c]amix=inputs=2:duration=first:normalize=0[out]",
+            "-map", "[out]", "-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "192k",
+            str(chime_seg_m4a),
+        ])
+        # Mark segment indices where 25m focus ends (1500s) and 5m break ends (1800s)
+        chime_indices = set()
+        t = 1500
+        while t < duration_sec:
+            chime_indices.add(int(t // seg_dur))
+            if t + 300 < duration_sec:
+                chime_indices.add(int((t + 300) // seg_dur))
             t += 1800
 
-        chime_wav = out_m4a.with_suffix(".chime.wav")
-        run_cmd([
-            "ffmpeg", "-y", "-filter_complex",
-            "sine=f=528:d=2.2:sample_rate=44100,volume=0.22,afade=t=in:st=0:d=0.03,afade=t=out:st=0.2:d=2.0,pan=stereo|c0=c0|c1=c0[c]",
-            "-map", "[c]", str(chime_wav),
-        ])
-
-        inputs = ["-stream_loop", str(loops), "-i", str(bed_wav)]
-        filter_parts = [f"[0:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=3,afade=t=out:st={max(0, duration_sec-4)}:d=4[bed]"]
-        mix_labels = ["[bed]"]
-        for idx, ct in enumerate(chime_times, start=1):
-            inputs += ["-i", str(chime_wav)]
-            ms = int(ct * 1000)
-            filter_parts.append(f"[{idx}:a]adelay={ms}|{ms}[c{idx}]")
-            mix_labels.append(f"[c{idx}]")
-        filter_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[final]")
-
-        run_cmd([
-            "ffmpeg", "-y", *inputs,
-            "-filter_complex", ";".join(filter_parts),
-            "-map", "[final]", "-c:a", "aac", "-b:a", "192k", "-t", str(duration_sec),
-            str(out_m4a),
-        ])
-        chime_wav.unlink(missing_ok=True)
+        lines = []
+        for idx in range(total_segs):
+            seg_file = chime_seg_m4a if idx in chime_indices else bed_m4a
+            lines.append(f"file '{seg_file.resolve()}'")
+        concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
     else:
-        run_cmd([
-            "ffmpeg", "-y", "-stream_loop", str(loops), "-i", str(bed_wav),
-            "-af", f"afade=t=in:st=0:d=2.5,afade=t=out:st={max(0, duration_sec-3)}:d=3",
-            "-t", str(duration_sec), "-c:a", "aac", "-b:a", "192k",
-            str(out_m4a),
-        ])
+        lines = [f"file '{bed_m4a.resolve()}'" for _ in range(total_segs)]
+        concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    run_cmd([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+        "-t", str(duration_sec), "-c", "copy", str(out_m4a),
+    ])
+
+    bed_m4a.unlink(missing_ok=True)
+    chime_seg_m4a.unlink(missing_ok=True)
+    concat_txt.unlink(missing_ok=True)
     bed_wav.unlink(missing_ok=True)
 
 
@@ -184,7 +184,7 @@ def build_seamless_video_master(inputs: list[Path], master_mp4: Path, fade_sec: 
             run_cmd([
                 "ffmpeg", "-y", "-i", str(src),
                 "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=24,format=yuv420p",
-                "-c:v", "libx264", "-crf", "19", "-preset", "fast", "-an",
+                "-c:v", "libx264", "-crf", "23", "-maxrate", "3500k", "-bufsize", "7000k", "-preset", "fast", "-an",
                 str(master_mp4),
             ])
             return
@@ -197,7 +197,7 @@ def build_seamless_video_master(inputs: list[Path], master_mp4: Path, fade_sec: 
         run_cmd([
             "ffmpeg", "-y", "-i", str(src),
             "-filter_complex", fc, "-map", "[v]",
-            "-c:v", "libx264", "-crf", "19", "-preset", "fast", "-an",
+            "-c:v", "libx264", "-crf", "23", "-maxrate", "3500k", "-bufsize", "7000k", "-preset", "fast", "-an",
             str(master_mp4),
         ])
         return
