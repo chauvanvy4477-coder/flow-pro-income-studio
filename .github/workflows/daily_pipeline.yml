@@ -2,8 +2,8 @@ name: Daily Flow Pro Passive Income Pipeline
 
 on:
   schedule:
-    # Runs automatically every day at 08:00 AM Vietnam time (01:00 UTC)
-    - cron: "0 1 * * *"
+    # Runs automatically every day at 00:15 AM Vietnam time (17:15 UTC)
+    - cron: "15 17 * * *"
   workflow_dispatch:
     inputs:
       catalog_day:
@@ -45,7 +45,7 @@ jobs:
           if [ -n "$INPUT_DAY" ]; then
             DAY="$INPUT_DAY"
           else
-            DAY=$(( ($(date +%-d) - 1) % 15 + 1 ))
+            DAY=$(( ($(TZ=Asia/Ho_Chi_Minh date +%-d) - 1) % 15 + 1 ))
           fi
           echo "TODAY_DAY=$DAY" >> "$GITHUB_ENV"
           {

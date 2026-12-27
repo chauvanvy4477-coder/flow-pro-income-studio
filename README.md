@@ -4,7 +4,7 @@ Hệ thống tự động hóa quy trình sản xuất & phân phối **thu nh�
 
 ## Lịch chạy tự động hàng ngày (GitHub Actions)
 
-Workflow [.github/workflows/daily_pipeline.yml](.github/workflows/daily_pipeline.yml) được lập lịch chạy tự động mỗi ngày lúc **08:00 sáng giờ Việt Nam (`0 1 * * *` UTC)** và có thể bấm chạy thủ công bất kỳ lúc nào trong tab **Actions**:
+Workflow [.github/workflows/daily_pipeline.yml](.github/workflows/daily_pipeline.yml) được lập lịch chạy tự động mỗi ngày lúc **00:15 giờ Việt Nam (`15 17 * * *` UTC)** và có thể bấm chạy thủ công bất kỳ lúc nào trong tab **Actions**:
 
 1. Kiểm định `catalog.json` và xuất mới bộ CSV chuẩn Adobe Stock & Pond5.
 2. Hiển thị sẵn **2 Prompt chuẩn điện ảnh của ngày hôm nay** ngay trong mục **Summary** của lần chạy.
@@ -28,4 +28,4 @@ Vào **Settings → Secrets and variables → Actions → New repository secret*
 Do giao diện web `flow.google.com` không có API công khai:
 1. Mở tab **Actions** (hoặc `PROMPTS_15_DAYS.txt` trong Google Drive `Flow-Pro-Studio`) lấy 2 prompt của ngày hôm nay.
 2. Vào `flow.google.com` → chỉnh **`Output count = 1`**, chọn **Omni Flash 1.2 (8s)** → bấm **Upscale 1080p (Miễn phí)** → tải về đúng tên file (VD: `a01_cozy_cabin_fireplace.mp4`) thả vào Drive **`Flow-Pro-Studio / 01-Inbox-Clips`**.
-3. Sáng hôm sau 08:00 (hoặc bấm **Run workflow** ngay lập tức), GitHub Actions tự động xử lý toàn bộ phần hậu kỳ, CSV Stock, gói Gumroad và đăng YouTube.
+3. Đến **00:15 hàng ngày** (hoặc bấm **Run workflow** ngay lập tức), GitHub Actions tự động xử lý toàn bộ phần hậu kỳ, CSV Stock, gói Gumroad và đăng YouTube.
