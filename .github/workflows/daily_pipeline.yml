@@ -20,7 +20,7 @@ on:
       youtube_privacy:
         description: "YouTube upload privacy (private, unlisted, or public)"
         required: false
-        default: "private"
+        default: "public"
 
 permissions:
   contents: write
@@ -48,23 +48,23 @@ jobs:
           mkdir -p inbox output
           python3 studio.py export-csv --out output/stock_csv
 
-      - name: Generate today's copy-paste Flow prompts into Run Summary
+      - name: Generate next 4 YouTube Ambient Flow prompts into Run Summary
         env:
           INPUT_DAY: ${{ github.event.inputs.catalog_day }}
         run: |
           if [ -n "$INPUT_DAY" ]; then
             DAY="$INPUT_DAY"
           else
-            DAY=$(( ($(TZ=Asia/Ho_Chi_Minh date +%-d) - 1) % 15 + 1 ))
+            DAY=$(( ($(TZ=Asia/Ho_Chi_Minh date +%-d) - 1) % 20 + 1 ))
           fi
           echo "TODAY_DAY=$DAY" >> "$GITHUB_ENV"
           {
-            echo "# Flow Pro Daily Production — Day $DAY"
+            echo "# Flow Pro Daily Credit Maximizer — Next 4 Clips (96 cr)"
             echo ""
-            echo "Copy the prompts below into [flow.google.com](https://flow.google.com) (set **Output count = 1**, **Omni Flash 1.2 8s**, **Upscale 1080p FREE**), then upload MP4 files directly into \`inbox/\`:"
+            echo "Copy the prompts below into [flow.google.com](https://flow.google.com) (set **Output count = 1**, **Omni Flash 1.2 8s**, **16:9**, **Upscale 1080p FREE**), then upload MP4 files directly into \`inbox/\`:"
             echo ""
             echo '```text'
-            python3 studio.py plan --day "$DAY"
+            python3 studio.py plan --track ambient_loops --next 4
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -130,7 +130,7 @@ jobs:
                   continue
               item = by_stem.get(stem, {})
               prefix = stem[:3].lower()
-              sound = sound_map.get(prefix, "rain")
+              sound = item.get("soundscape") or sound_map.get(prefix, "rain")
               title = item.get("youtube_theme") or f"1 Hour Deep Focus Pomodoro Ambience | {stem}"
               out_dir = Path("output/youtube") / stem
               subprocess.run([
@@ -157,7 +157,7 @@ jobs:
             python3 youtube_upload.py upload \
               --meta "$meta" \
               --manifest state/published_manifest.json \
-              --privacy "${{ github.event.inputs.youtube_privacy || 'private' }}"
+              --privacy "${{ github.event.inputs.youtube_privacy || 'public' }}"
           done
 
       - name: Commit updated published_manifest.json (dedup tracker)
@@ -175,17 +175,3 @@ jobs:
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
         run: |
           python3 drive_sync_api.py push --output output
-
-      - name: Upload Stock CSVs & YouTube Metadata/Thumbnails as workflow artifact
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: flow-pro-daily-day-${{ env.TODAY_DAY }}
-          path: |
-            output/stock_csv/
-            output/stock_ready/*.csv
-            output/vecteezy_ready/*.csv
-            output/motionelements_ready/*.csv
-            output/youtube/*/thumbnail.jpg
-            output/youtube/*/metadata.json
-          retention-days: 5

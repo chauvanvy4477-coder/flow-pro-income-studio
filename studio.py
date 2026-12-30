@@ -103,6 +103,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
         items = [i for i in items if i["day"] == args.day]
     if args.track:
         items = [i for i in items if i["track"] == args.track]
+    if args.next is not None:
+        inbox = Path(args.inbox)
+        existing: set[str] = set()
+        if inbox.exists():
+            for p in inbox.iterdir():
+                if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+                    existing.add(normalize_filename(p.name).lower())
+        items = [i for i in items if i["filename"].lower() not in existing][: args.next]
 
     print("=" * 72)
     print(f"GOOGLE FLOW PRO — DAILY CREDIT MAXIMIZER ({cm['daily_credits']}/day + {cm['monthly_credits']}/month)")
@@ -125,6 +133,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"  Track    : {item['track']} ({item['aspect_ratio']})")
         print(f"  Model    : {item['recommended_model']} (~{item['credits_cost']} credits)")
         print(f"  Stock Cat: {item['adobe_category']} - {cat_name}")
+        if item.get("soundscape"):
+            print(f"  Sound    : {item['soundscape']}")
+        if item.get("youtube_theme"):
+            print(f"  YouTube  : {item['youtube_theme']}")
         print(f"  Prompt   :\n    {item['flow_prompt']}\n")
 
     return 0
@@ -726,8 +738,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("plan", help="Show daily Pro credit plan & copy-paste Flow prompts")
-    sp.add_argument("--day", type=int, default=None, help="Filter by day number (1..15)")
+    sp.add_argument("--day", type=int, default=None, help="Filter by day number (1..20)")
     sp.add_argument("--track", choices=["graphic_3d", "aesthetic_broll", "ambient_loops"], default=None)
+    sp.add_argument("--next", type=int, default=None, help="Show the next N prompts not yet in inbox/")
+    sp.add_argument("--inbox", default=str(BASE_DIR / "inbox"), help="Inbox directory checked by --next")
     sp.set_defaults(func=cmd_plan)
 
     sc = sub.add_parser("export-csv", help="Validate catalog & export Adobe Stock + Vecteezy + MotionElements CSVs")
