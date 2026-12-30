@@ -65,60 +65,150 @@ def probe_duration(path: Path) -> float:
     return float(data.get("format", {}).get("duration", 0.0))
 
 
+def _build_chord_pad_expr(soundscape: str, detune_hz: float = 0.0) -> str:
+    """
+    Build an FFmpeg aevalsrc expression for a smooth 30-second looping 4-chord ambient pad.
+    100% procedural and copyright-free (zero Content ID risk).
+    """
+    progressions: dict[str, tuple[float, list[tuple[float, ...]]]] = {
+        # Warm cozy cafe lo-fi: Fmaj7 -> Em7 -> Dm9 -> Cmaj7
+        "rain": (
+            130.81,
+            [
+                (174.61, 220.00, 261.63, 329.63),
+                (164.81, 196.00, 246.94, 293.66),
+                (146.83, 174.61, 261.63, 329.63),
+                (130.81, 164.81, 196.00, 246.94),
+            ],
+        ),
+        # Deep space cosmic ambient: Dadd9 -> Bm7 -> Gmaj7 -> Asus4
+        "focus": (
+            73.42,
+            [
+                (146.83, 220.00, 329.63, 369.99),
+                (123.47, 185.00, 220.00, 293.66),
+                (98.00, 146.83, 185.00, 246.94),
+                (110.00, 164.81, 220.00, 293.66),
+            ],
+        ),
+        # Cozy cabin hearth: Gmaj7 -> Em7 -> Cmaj7 -> D6
+        "fireplace": (
+            98.00,
+            [
+                (98.00, 123.47, 146.83, 185.00),
+                (82.41, 98.00, 123.47, 146.83),
+                (130.81, 164.81, 196.00, 246.94),
+                (146.83, 185.00, 220.00, 246.94),
+            ],
+        ),
+        # Calm coastal dusk: Am9 -> Fmaj7 -> Cmaj7 -> G6
+        "ocean": (
+            110.00,
+            [
+                (110.00, 130.81, 164.81, 246.94),
+                (87.31, 130.81, 164.81, 220.00),
+                (130.81, 196.00, 246.94, 329.63),
+                (98.00, 146.83, 164.81, 246.94),
+            ],
+        ),
+    }
+    drone_hz, chords = progressions.get(soundscape, progressions["focus"])
+    # Continuous soft root drone prevents silence dips between chord swells
+    d_hz = drone_hz + (detune_hz * 0.4)
+    drone = f"0.11*sin(2*PI*{d_hz:.2f}*t)+0.045*sin(2*PI*{d_hz * 2.0:.2f}*t)"
+
+    # Smooth 7.5s chord cycle -> exact 30s harmonic period
+    env = "sin(PI*mod(t,7.5)/7.5)*sin(PI*mod(t,7.5)/7.5)"
+    chord_terms: list[str] = []
+    for idx, freqs in enumerate(chords):
+        start = idx * 7.5
+        end = (idx + 1) * 7.5
+        tones = "+".join(
+            f"{w:.3f}*sin(2*PI*{f + detune_hz * (0.5 + 0.15 * n):.2f}*t)"
+            for n, (f, w) in enumerate(zip(freqs, (0.28, 0.24, 0.22, 0.18)))
+        )
+        # Add subtle shimmer overtone for cosmic focus track
+        if soundscape == "focus":
+            shimmer_f = freqs[-1] * 2.0 + detune_hz
+            tones += f"+0.05*sin(2*PI*{shimmer_f:.2f}*t)*(0.5+0.5*sin(2*PI*0.2*t))"
+        chord_terms.append(f"between(mod(t,30),{start:.1f},{end:.1f})*({tones})")
+
+    raw_expr = f"({drone})+({env})*0.52*({'+'.join(chord_terms)})"
+    # Escape commas inside FFmpeg filtergraph expressions
+    return raw_expr.replace(",", r"\,")
+
+
 def generate_ambient_audio(out_m4a: Path, duration_sec: int, soundscape: str, pomodoro: bool) -> None:
     """
-    Generate a 100% copyright-free procedural ambient soundscape using FFmpeg audio synthesis.
-    Zero Content ID risk for YouTube Partner Program monetization.
+    Generate a 100% copyright-free stereo ambient music + natural soundscape bed
+    using FFmpeg audio synthesis, loudness-normalized to comfortable listening level
+    (-18 LUFS / ~-18 dB mean, <= -2 dB true peak). Zero Content ID risk for YPP.
     """
-    # Synthesize a 30-second seamless stereo audio bed first, then loop cleanly to duration_sec
     bed_sec = min(30, max(10, duration_sec))
-    bed_wav = out_m4a.with_suffix(".bed.wav")
+    pad_dur = bed_sec + 6 if bed_sec == 30 else bed_sec
+    trim_clause = (
+        f"atrim=start=3:end={3 + bed_sec},asetpts=PTS-STARTPTS,"
+        if pad_dur > bed_sec
+        else ""
+    )
+
+    expr_l = _build_chord_pad_expr(soundscape, detune_hz=0.0)
+    expr_r = _build_chord_pad_expr(soundscape, detune_hz=0.35)
 
     if soundscape == "rain":
-        # Warm stereo rain: filtered pink + brown noise with subtle low ambient body
-        filt = (
-            f"anoisesrc=color=pink:duration={bed_sec}:sample_rate=44100:amplitude=0.14[p];"
-            f"anoisesrc=color=brown:duration={bed_sec}:sample_rate=44100:amplitude=0.22[b];"
-            f"[p]bandpass=f=1800:width_type=h:w=2200,lowpass=f=5200[r1];"
+        tex_filt = (
+            f"anoisesrc=color=pink:duration={pad_dur}:sample_rate=44100:amplitude=0.16[p];"
+            f"anoisesrc=color=brown:duration={pad_dur}:sample_rate=44100:amplitude=0.22[b];"
+            f"[p]bandpass=f=1800:width_type=h:w=2200,lowpass=f=5000[r1];"
             f"[b]lowpass=f=380[r2];"
-            f"[r1][r2]amix=inputs=2:duration=shortest,pan=stereo|c0=c0|c1=0.95*c0,"
-            f"afade=t=in:st=0:d=1.5,afade=t=out:st={bed_sec-1.5:.2f}:d=1.5[out]"
+            f"[r1][r2]amix=inputs=2:duration=shortest:normalize=0,"
+            f"pan=stereo|c0=0.85*c0|c1=0.80*c0,volume=0.85[tex];"
         )
+        pad_gain = "0.78"
     elif soundscape == "fireplace":
-        # Warm cozy hearth bed + gentle rhythmic crackle modulation
-        filt = (
-            f"anoisesrc=color=brown:duration={bed_sec}:sample_rate=44100:amplitude=0.28[b];"
-            f"anoisesrc=color=pink:duration={bed_sec}:sample_rate=44100:amplitude=0.08[c];"
+        tex_filt = (
+            f"anoisesrc=color=brown:duration={pad_dur}:sample_rate=44100:amplitude=0.24[b];"
+            f"anoisesrc=color=pink:duration={pad_dur}:sample_rate=44100:amplitude=0.09[c];"
             f"[b]lowpass=f=240[warm];"
-            f"[c]highpass=f=1600,lowpass=f=4800,tremolo=f=6.5:d=0.85[crackle];"
-            f"[warm][crackle]amix=inputs=2:duration=shortest,pan=stereo|c0=c0|c1=0.96*c0,"
-            f"afade=t=in:st=0:d=1.5,afade=t=out:st={bed_sec-1.5:.2f}:d=1.5[out]"
+            f"[c]highpass=f=1600,lowpass=f=4600,tremolo=f=6.5:d=0.85[crackle];"
+            f"[warm][crackle]amix=inputs=2:duration=shortest:normalize=0,"
+            f"pan=stereo|c0=0.85*c0|c1=0.82*c0,volume=0.80[tex];"
         )
+        pad_gain = "0.78"
     elif soundscape == "ocean":
-        # Slow 8-second ocean wave swell (0.125 Hz tremolo on filtered brown+pink surf)
-        filt = (
-            f"anoisesrc=color=brown:duration={bed_sec}:sample_rate=44100:amplitude=0.26[b];"
-            f"anoisesrc=color=pink:duration={bed_sec}:sample_rate=44100:amplitude=0.09[p];"
+        tex_filt = (
+            f"anoisesrc=color=brown:duration={pad_dur}:sample_rate=44100:amplitude=0.22[b];"
+            f"anoisesrc=color=pink:duration={pad_dur}:sample_rate=44100:amplitude=0.10[p];"
             f"[b]lowpass=f=450[deep];"
             f"[p]bandpass=f=900:width_type=h:w=1100[foam];"
-            f"[deep][foam]amix=inputs=2:duration=shortest,tremolo=f=0.125:d=0.65,"
-            f"pan=stereo|c0=c0|c1=0.94*c0,"
-            f"afade=t=in:st=0:d=1.5,afade=t=out:st={bed_sec-1.5:.2f}:d=1.5[out]"
+            f"[deep][foam]amix=inputs=2:duration=shortest:normalize=0,tremolo=f=0.125:d=0.65,"
+            f"pan=stereo|c0=0.85*c0|c1=0.80*c0,volume=0.80[tex];"
         )
+        pad_gain = "0.78"
     else:
-        # "focus": Soft warm harmonic drone (174Hz + 261.6Hz) blended with soft pink air
-        filt = (
-            f"sine=frequency=174:sample_rate=44100:duration={bed_sec}[s1];"
-            f"sine=frequency=261.63:sample_rate=44100:duration={bed_sec}[s2];"
-            f"anoisesrc=color=pink:duration={bed_sec}:sample_rate=44100:amplitude=0.04[air];"
-            f"[s1]volume=0.06,lowpass=f=400[v1];"
-            f"[s2]volume=0.035,lowpass=f=500[v2];"
-            f"[air]lowpass=f=1200[v3];"
-            f"[v1][v2][v3]amix=inputs=3:duration=shortest,pan=stereo|c0=c0|c1=c0,"
-            f"afade=t=in:st=0:d=2.0,afade=t=out:st={bed_sec-2.0:.2f}:d=2.0[out]"
+        # "focus": Cosmic velvety air softly supporting the harmonic stardust pad
+        tex_filt = (
+            f"anoisesrc=color=brown:duration={pad_dur}:sample_rate=44100:amplitude=0.12[b];"
+            f"anoisesrc=color=pink:duration={pad_dur}:sample_rate=44100:amplitude=0.05[p];"
+            f"[b]lowpass=f=280[deep];"
+            f"[p]lowpass=f=1100[air];"
+            f"[deep][air]amix=inputs=2:duration=shortest:normalize=0,"
+            f"pan=stereo|c0=0.75*c0|c1=0.72*c0,volume=0.55[tex];"
         )
+        pad_gain = "0.95"
 
-    # Encode 30-second stereo AAC bed once (~0.3s)
+    filt = (
+        f"aevalsrc='{expr_l}|{expr_r}':s=44100:d={pad_dur},"
+        f"lowpass=f=2400,volume={pad_gain},"
+        f"aecho=0.8:0.85:280|460:0.30|0.20[pad];"
+        f"{tex_filt}"
+        f"[pad][tex]amix=inputs=2:duration=shortest:normalize=0,"
+        f"{trim_clause}"
+        f"afade=t=in:st=0:d=0.06,afade=t=out:st={bed_sec - 0.06:.2f}:d=0.06,"
+        f"loudnorm=I=-18:TP=-2.0:LRA=7,alimiter=limit=0.90[out]"
+    )
+
+    # Encode 30-second stereo AAC music+soundscape bed once
     bed_m4a = out_m4a.with_suffix(".bed.m4a")
     run_cmd([
         "ffmpeg", "-y", "-filter_complex", filt, "-map", "[out]",
@@ -132,12 +222,16 @@ def generate_ambient_audio(out_m4a: Path, duration_sec: int, soundscape: str, po
     total_segs = max(1, math.ceil(duration_sec / seg_dur))
 
     if pomodoro and duration_sec >= 1800:
-        # Build one 30s segment that mixes a gentle 528Hz bell chime at the start (t=0s)
+        # Build one 30s segment mixing a warm harmonic 528Hz+1056Hz bell chime at t=0s
         run_cmd([
             "ffmpeg", "-y", "-i", str(bed_m4a),
             "-filter_complex",
-            "sine=f=528:d=2.2:sample_rate=44100,volume=0.22,afade=t=in:st=0:d=0.03,afade=t=out:st=0.2:d=2.0,pan=stereo|c0=c0|c1=c0[c];"
-            "[0:a][c]amix=inputs=2:duration=first:normalize=0[out]",
+            "sine=f=528:d=2.6:sample_rate=44100,volume=0.30[b1];"
+            "sine=f=1056:d=2.0:sample_rate=44100,volume=0.09[b2];"
+            "[b1][b2]amix=inputs=2:duration=first:normalize=0,"
+            "afade=t=in:st=0:d=0.02,afade=t=out:st=0.25:d=2.35,"
+            "pan=stereo|c0=c0|c1=c0[c];"
+            "[0:a][c]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.92[out]",
             "-map", "[out]", "-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "192k",
             str(chime_seg_m4a),
         ])
@@ -167,7 +261,6 @@ def generate_ambient_audio(out_m4a: Path, duration_sec: int, soundscape: str, po
     bed_m4a.unlink(missing_ok=True)
     chime_seg_m4a.unlink(missing_ok=True)
     concat_txt.unlink(missing_ok=True)
-    bed_wav.unlink(missing_ok=True)
 
 
 def build_seamless_video_master(inputs: list[Path], master_mp4: Path, fade_sec: float = 1.0) -> None:
@@ -355,7 +448,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     description = (
         f"{args.title}\n\n"
         f"Designed for deep work, studying, coding, reading, and restful focus.\n"
-        f"Custom layered {args.soundscape} ambient soundscape paired with serene AI-crafted visuals.\n\n"
+        f"Custom copyright-free ambient music and {args.soundscape} soundscape paired with serene AI-crafted visuals.\n\n"
         f"Chapters:\n{chapters}\n\n"
         f"Disclosure: Visual scenes were created with generative AI tools and edited with custom audio production.\n"
         f"#pomodoro #deepfocus #studywithme #ambient #relaxing"

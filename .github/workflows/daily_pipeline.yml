@@ -39,7 +39,7 @@ jobs:
           sudo apt-get install -y -qq ffmpeg
           pip install --quiet -r requirements.txt
 
-      - name: Validate catalog & export Adobe Stock + Pond5 CSVs
+      - name: Validate catalog & export Adobe Stock + Vecteezy + MotionElements CSVs
         run: |
           mkdir -p inbox output
           python3 studio.py export-csv --out output/stock_csv
@@ -76,19 +76,27 @@ jobs:
         run: |
           python3 gemini_auto_gen.py --day "$TODAY_DAY" --out-dir inbox --max-clips 1
 
-      - name: Run QC, H.264 normalization, seamless loops & Gumroad packaging
+      - name: Run QC, H.264 normalization, seamless loops & agency/Gumroad packaging
         run: |
           python3 studio.py inspect --inbox inbox
           python3 studio.py process --inbox inbox --out output
 
-      - name: Auto-upload new 1080p clips to Adobe Stock (SFTP) & Pond5 (FTP)
+      - name: Auto-upload new assets to Adobe Stock (SFTP), Vecteezy (SFTP) & MotionElements (FTPS)
         env:
           ADOBE_SFTP_USER: ${{ secrets.ADOBE_SFTP_USER }}
           ADOBE_SFTP_PASS: ${{ secrets.ADOBE_SFTP_PASS }}
-          POND5_FTP_USER: ${{ secrets.POND5_FTP_USER }}
-          POND5_FTP_PASS: ${{ secrets.POND5_FTP_PASS }}
+          VECTEEZY_SFTP_HOST: ${{ secrets.VECTEEZY_SFTP_HOST }}
+          VECTEEZY_SFTP_USER: ${{ secrets.VECTEEZY_SFTP_USER }}
+          VECTEEZY_SFTP_PASS: ${{ secrets.VECTEEZY_SFTP_PASS }}
+          MOTIONELEMENTS_FTP_USER: ${{ secrets.MOTIONELEMENTS_FTP_USER }}
+          MOTIONELEMENTS_FTP_PASS: ${{ secrets.MOTIONELEMENTS_FTP_PASS }}
         run: |
-          python3 stock_sftp_upload.py --stock-dir output/stock_ready --manifest state/published_manifest.json --agency all
+          python3 stock_sftp_upload.py \
+            --stock-dir output/stock_ready \
+            --vecteezy-dir output/vecteezy_ready \
+            --motionelements-dir output/motionelements_ready \
+            --manifest state/published_manifest.json \
+            --agency all
 
       - name: Build YouTube Pomodoro videos for any unuploaded ambient clips
         env:
@@ -171,6 +179,8 @@ jobs:
           path: |
             output/stock_csv/
             output/stock_ready/*.csv
+            output/vecteezy_ready/*.csv
+            output/motionelements_ready/*.csv
             output/gumroad_packs/
             output/youtube/*/thumbnail.jpg
             output/youtube/*/metadata.json

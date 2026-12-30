@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,19 +146,58 @@ def write_adobe_csv(path: Path, items: list[dict[str, Any]]) -> None:
             ])
 
 
-def write_pond5_csv(path: Path, items: list[dict[str, Any]]) -> None:
+def vecteezy_stem(filename: str) -> str:
+    """Hyphenated stem without extension (matches reliably across Vecteezy Web & SFTP)."""
+    return Path(filename).stem.replace("_", "-")
+
+
+def motionelements_slug(title: str, fallback_filename: str) -> str:
+    """Descriptive English hyphenated slug used as MotionElements ZIP & video title."""
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    if len(slug) > 72:
+        slug = slug[:72].rsplit("-", 1)[0]
+    return slug or vecteezy_stem(fallback_filename)
+
+
+def write_vecteezy_csv(path: Path, items: list[dict[str, Any]], license_type: str = "free") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
-        writer.writerow(["originalfilename", "title", "description", "keywords", "price"])
+        writer.writerow(["Filename", "Title", "Description", "Keywords", "License"])
         for item in items:
-            kw_str = ",".join(item["keywords"][:49])
+            orientation = "horizontal" if item.get("aspect_ratio") == "16:9" else "vertical"
+            dedup_kws: list[str] = []
+            seen: set[str] = set()
+            for kw in [*item["keywords"], "no people", orientation]:
+                clean = kw.strip()
+                low = clean.lower()
+                if clean and low not in seen:
+                    seen.add(low)
+                    dedup_kws.append(clean)
+            kw_str = ", ".join(dedup_kws[:45])
             writer.writerow([
-                item["filename"],
+                vecteezy_stem(item["filename"]),
+                item["adobe_title"][:120],
+                f"{item['adobe_title']}. Smooth 1080p AI-generated commercial stock motion footage.",
+                kw_str,
+                license_type.lower(),
+            ])
+
+
+def write_motionelements_csv(path: Path, items: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
+        writer.writerow(["ZipFilename", "Title", "Description", "Keywords", "AspectRatio", "AI_Generated"])
+        for item in items:
+            slug = motionelements_slug(item["adobe_title"], item["filename"])
+            writer.writerow([
+                f"{slug}.zip",
                 item["adobe_title"],
                 f"{item['adobe_title']}. High-definition 1080p AI-generated commercial motion footage.",
-                kw_str,
-                "39",
+                ", ".join(item["keywords"][:49]),
+                item["aspect_ratio"],
+                "Yes",
             ])
 
 
@@ -173,15 +213,21 @@ def cmd_export_csv(args: argparse.Namespace) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Clean up obsolete Pond5 export if still present
+    (out_dir / "pond5_all.csv").unlink(missing_ok=True)
+
     all_items = catalog["items"]
     adobe_all = out_dir / "adobe_stock_all.csv"
-    pond5_all = out_dir / "pond5_all.csv"
+    vecteezy_all = out_dir / "vecteezy_all.csv"
+    me_all = out_dir / "motionelements_all.csv"
     write_adobe_csv(adobe_all, all_items)
-    write_pond5_csv(pond5_all, all_items)
+    write_vecteezy_csv(vecteezy_all, all_items)
+    write_motionelements_csv(me_all, all_items)
 
     print(f"[OK] Validated {len(all_items)} items (0 Adobe Stock CSV errors).")
     print(f"[OK] Exported {adobe_all}")
-    print(f"[OK] Exported {pond5_all}")
+    print(f"[OK] Exported {vecteezy_all}")
+    print(f"[OK] Exported {me_all}")
 
     for track_key in catalog["tracks"]:
         track_items = [i for i in all_items if i["track"] == track_key]
@@ -414,7 +460,7 @@ YOU MAY NOT:
 Elevate your videos instantly with {len(included_items)} crisp 1080p cinematic clips — ready to drop into CapCut, Premiere Pro, DaVinci Resolve, or Canva.
 
 ## What's Included
-- **{len(included_items)} Full HD 1080p MP4 clips** ({track_meta['aspect_ratio']}, H.264, zero watermarks)
+- **{len(included_items)} Full HD 1080p MP4 clips** ({track_meta['aspect_ratio']}, H.264)
 - Clean, distraction-free framing with **zero logos, zero text, and zero awkward faces**
 - **Standard Commercial License** for YouTube, Reels, TikTok, client ads & brand websites
 - Instant digital download (ZIP)
@@ -436,6 +482,8 @@ def cmd_process(args: argparse.Namespace) -> int:
     inbox = Path(args.inbox)
     out_root = Path(args.out)
     stock_dir = out_root / "stock_ready"
+    vecteezy_dir = out_root / "vecteezy_ready"
+    me_dir = out_root / "motionelements_ready"
     loops_dir = out_root / "seamless_loops"
     packs_dir = out_root / "gumroad_packs"
 
@@ -451,8 +499,13 @@ def cmd_process(args: argparse.Namespace) -> int:
         return 0
 
     stock_dir.mkdir(parents=True, exist_ok=True)
+    vecteezy_dir.mkdir(parents=True, exist_ok=True)
+    me_dir.mkdir(parents=True, exist_ok=True)
     loops_dir.mkdir(parents=True, exist_ok=True)
     packs_dir.mkdir(parents=True, exist_ok=True)
+
+    # Clean up obsolete Pond5 batch CSV if still present
+    (stock_dir / "pond5_batch.csv").unlink(missing_ok=True)
 
     processed_by_track: dict[str, list[tuple[Path, dict[str, Any]]]] = {}
     matched_items: list[dict[str, Any]] = []
@@ -469,7 +522,8 @@ def cmd_process(args: argparse.Namespace) -> int:
             print("  [Skipped] Clip failed QC (pass --include-failed to force include).")
             continue
 
-        out_mp4 = stock_dir / (Path(norm_name).stem + ".mp4")
+        norm_stem = Path(norm_name).stem
+        out_mp4 = stock_dir / f"{norm_stem}.mp4"
         ff_cmd = [
             "ffmpeg", "-y", "-i", str(vp),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
@@ -485,16 +539,34 @@ def cmd_process(args: argparse.Namespace) -> int:
         if item:
             matched_items.append(item)
             processed_by_track.setdefault(item["track"], []).append((out_mp4, item))
+            agency_src = out_mp4
             if item["track"] == "ambient_loops" or args.all_loops:
-                loop_out = loops_dir / f"{vp.stem}_loop{args.loop_seconds}s.mp4"
+                loop_out = loops_dir / f"{norm_stem}_loop{args.loop_seconds}s.mp4"
                 build_seamless_loop(out_mp4, loop_out, target_seconds=args.loop_seconds)
+                agency_src = loop_out
                 print(f"  [OK] Built seamless loop: {loop_out.name}")
 
-    # Export matched Adobe Stock & Pond5 CSVs for THIS exact batch
+            # Vecteezy: hyphenated filename (matches both Web & SFTP) using 24s loop when available
+            vec_mp4 = vecteezy_dir / f"{vecteezy_stem(item['filename'])}.mp4"
+            shutil.copy2(agency_src, vec_mp4)
+            print(f"  [OK] Vecteezy ready: {vec_mp4.name}")
+
+            # MotionElements: per-clip descriptive English hyphenated ZIP archive
+            me_slug = motionelements_slug(item["adobe_title"], item["filename"])
+            me_zip = me_dir / f"{me_slug}.zip"
+            with zipfile.ZipFile(me_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.write(agency_src, arcname=f"{me_slug}.mp4")
+            print(f"  [OK] MotionElements ready: {me_zip.name}")
+
+    # Export matched Adobe Stock, Vecteezy & MotionElements CSVs for THIS exact batch
     if matched_items:
         write_adobe_csv(stock_dir / "adobe_stock_batch.csv", matched_items)
-        write_pond5_csv(stock_dir / "pond5_batch.csv", matched_items)
-        print(f"[OK] Generated batch CSVs for {len(matched_items)} matched clips in {stock_dir}")
+        write_vecteezy_csv(vecteezy_dir / "vecteezy_batch.csv", matched_items)
+        write_motionelements_csv(me_dir / "motionelements_batch.csv", matched_items)
+        print(
+            f"[OK] Generated batch CSVs for {len(matched_items)} matched clips "
+            f"in {stock_dir}, {vecteezy_dir}, and {me_dir}"
+        )
 
     # Build Gumroad/Etsy digital packs per track
     for track_key, pairs in processed_by_track.items():
@@ -658,7 +730,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--track", choices=["graphic_3d", "aesthetic_broll", "ambient_loops"], default=None)
     sp.set_defaults(func=cmd_plan)
 
-    sc = sub.add_parser("export-csv", help="Validate catalog & export Adobe Stock + Pond5 CSVs")
+    sc = sub.add_parser("export-csv", help="Validate catalog & export Adobe Stock + Vecteezy + MotionElements CSVs")
     sc.add_argument("--out", default=str(BASE_DIR / "output" / "stock_csv"))
     sc.set_defaults(func=cmd_export_csv)
 

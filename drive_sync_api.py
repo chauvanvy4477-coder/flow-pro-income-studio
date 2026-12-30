@@ -108,9 +108,11 @@ def cmd_push(args: argparse.Namespace) -> int:
 
     out_root = Path(args.output)
     n1 = upload_dir(out_root / "stock_ready", cfg["stock_ready_id"], {".csv", ".mp4"})
+    n1b = upload_dir(out_root / "vecteezy_ready", cfg["stock_ready_id"], {".csv", ".mp4"})
+    n1c = upload_dir(out_root / "motionelements_ready", cfg["stock_ready_id"], {".csv", ".zip"})
     n2 = upload_dir(out_root / "gumroad_packs", cfg["stock_ready_id"], {".zip", ".jpg", ".md"})
     n3 = upload_dir(out_root / "youtube", cfg["youtube_ready_id"], {".mp4", ".jpg", ".json"})
-    print(f"[OK] Pushed {n1 + n2 + n3} new file(s) to Google Drive.")
+    print(f"[OK] Pushed {n1 + n1b + n1c + n2 + n3} new file(s) to Google Drive.")
     return 0
 
 

@@ -97,7 +97,7 @@ def cmd_upload(args: argparse.Namespace) -> int:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
     manifest_path = Path(args.manifest) if args.manifest else None
-    manifest = {"adobe_stock": {}, "pond5": {}, "youtube": {}}
+    manifest = {"adobe_stock": {}, "vecteezy": {}, "motionelements": {}, "youtube": {}}
     clip_key = meta_path.parent.name
     if manifest_path and manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
