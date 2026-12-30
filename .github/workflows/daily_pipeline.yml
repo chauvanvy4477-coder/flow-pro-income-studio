@@ -17,6 +17,10 @@ on:
         description: "YouTube Pomodoro video length in minutes"
         required: false
         default: "60"
+      youtube_privacy:
+        description: "YouTube upload privacy (private, unlisted, or public)"
+        required: false
+        default: "private"
 
 permissions:
   contents: write
@@ -153,7 +157,7 @@ jobs:
             python3 youtube_upload.py upload \
               --meta "$meta" \
               --manifest state/published_manifest.json \
-              --privacy private
+              --privacy "${{ github.event.inputs.youtube_privacy || 'private' }}"
           done
 
       - name: Commit updated published_manifest.json (dedup tracker)

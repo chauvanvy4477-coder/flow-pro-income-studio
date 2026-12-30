@@ -70,8 +70,23 @@ def cmd_auth(args: argparse.Namespace) -> int:
 
 def load_credentials(token_path: Path):
     Request, Credentials, _, _, _ = _require_google_libs()
-    if os.environ.get("YOUTUBE_TOKEN_JSON"):
-        info = json.loads(os.environ["YOUTUBE_TOKEN_JSON"])
+    raw_env = os.environ.get("YOUTUBE_TOKEN_JSON", "").strip()
+    if raw_env:
+        try:
+            info = json.loads(raw_env)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"YOUTUBE_TOKEN_JSON is not valid JSON ({exc}). "
+                "Paste the complete JSON object with client_id, client_secret, and refresh_token."
+            ) from exc
+        if not isinstance(info, dict):
+            raise ValueError("YOUTUBE_TOKEN_JSON must be a JSON object.")
+        missing = [k for k in ("client_id", "client_secret", "refresh_token") if not info.get(k)]
+        if missing:
+            raise ValueError(
+                f"YOUTUBE_TOKEN_JSON is missing required field(s): {', '.join(missing)}"
+            )
+        info.setdefault("token_uri", "https://oauth2.googleapis.com/token")
         creds = Credentials.from_authorized_user_info(info, SCOPES)
     elif token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
@@ -81,7 +96,7 @@ def load_credentials(token_path: Path):
             "Run `python3 youtube_upload.py auth` first."
         )
 
-    if creds.expired and creds.refresh_token:
+    if (not creds.valid) and creds.refresh_token:
         creds.refresh(Request())
         if token_path.exists():
             token_path.write_text(creds.to_json(), encoding="utf-8")
