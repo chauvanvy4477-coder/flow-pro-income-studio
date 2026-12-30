@@ -172,8 +172,9 @@ jobs:
         run: |
           python3 drive_sync_api.py push --output output
 
-      - name: Upload Stock CSVs, Gumroad Packs & Thumbnails as workflow artifact
+      - name: Upload Stock CSVs & YouTube Metadata/Thumbnails as workflow artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: flow-pro-daily-day-${{ env.TODAY_DAY }}
           path: |
@@ -181,7 +182,6 @@ jobs:
             output/stock_ready/*.csv
             output/vecteezy_ready/*.csv
             output/motionelements_ready/*.csv
-            output/gumroad_packs/
             output/youtube/*/thumbnail.jpg
             output/youtube/*/metadata.json
-          retention-days: 14
+          retention-days: 5
