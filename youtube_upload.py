@@ -86,7 +86,24 @@ def load_credentials(token_path: Path):
             raise ValueError(
                 f"YOUTUBE_TOKEN_JSON is missing required field(s): {', '.join(missing)}"
             )
-        info.setdefault("token_uri", "https://oauth2.googleapis.com/token")
+        for k in ("client_id", "client_secret", "refresh_token"):
+            info[k] = "".join(str(info[k]).split())
+        info["token_uri"] = str(info.get("token_uri") or "https://oauth2.googleapis.com/token").strip()
+
+        cid = info["client_id"]
+        csec = info["client_secret"]
+        rt = info["refresh_token"]
+        has_ph = any(("DAN_" in v or "VAO_DAY" in v) for v in (cid, csec, rt))
+        print(
+            f"[Auth Check] client_id_ok={cid.endswith('.apps.googleusercontent.com')} (len={len(cid)}), "
+            f"secret_len={len(csec)}, refresh_starts_1slash={rt.startswith('1//')} (len={len(rt)}), "
+            f"has_placeholder={has_ph}"
+        )
+        if has_ph:
+            raise ValueError(
+                "YOUTUBE_TOKEN_JSON still contains placeholder text (DAN_..._VAO_DAY). "
+                "Replace with real Google Cloud Client ID, Client Secret, and Refresh Token."
+            )
         creds = Credentials.from_authorized_user_info(info, SCOPES)
     elif token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
